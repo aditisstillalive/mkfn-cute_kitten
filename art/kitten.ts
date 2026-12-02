@@ -94,24 +94,25 @@ function background(cv: Canvas): void {
     for (let k = 0; k < 2; k++) {
       if (r() < 0.35) continue;
       const wx = x + w * (0.3 + 0.4 * k), wy = top + 30 + r() * 30;
-      cv.fill([wx - 10, wy - 10, wx + 10, wy + 10], sdRoundBox(wx, wy, 6, 8, 1), [255, 204, 120], 0.95, 1.8);
+      if (glass(wx, wy) > -30) continue; // window and its glow must stay on the glass
+      cv.fill([wx - 10, wy - 10, wx + 10, wy + 10], (px, py) => Math.max(sdRoundBox(wx, wy, 6, 8, 1)(px, py), glass(px, py)), [255, 204, 120], 0.95, 1.8);
       cv.glow(wx, wy, 28, [120, 80, 30], 0.5);
     }
     stats.houses++;
     x += w + 6 + r() * 20;
   }
 
-  // muntins
-  cv.fill([500, 20, 524, 590], sdRoundBox(512, 305, 9, 272, 2), [110, 70, 44]);
-  cv.fill([70, 296, 954, 316], sdRoundBox(512, 306, 430, 8, 2), [110, 70, 44]);
-
-  // falling snow, bigger flakes nearer and blurrier
+  // falling snow, bigger flakes nearer and blurrier (outside the glass, so behind the muntins)
   const s = rng(5);
   for (let i = 0; i < 240; i++) {
     const fx = 75 + s() * 875, fy = 25 + s() * 560, fr = 1 + Math.pow(s(), 3) * 5;
     cv.fill([fx - 12, fy - 12, fx + 12, fy + 12], (px, py) => Math.max(sdCircle(fx, fy, fr)(px, py), glass(px, py)), [236, 240, 255], 0.55 + 0.4 * s(), 1 + fr * 0.6);
     stats.snowflakes++;
   }
+
+  // muntins, over the snow
+  cv.fill([500, 20, 524, 590], sdRoundBox(512, 305, 9, 272, 2), [110, 70, 44]);
+  cv.fill([70, 296, 954, 316], sdRoundBox(512, 306, 430, 8, 2), [110, 70, 44]);
 
   // fairy lights along the top of the window
   const wire = bezier([30, 60], [512, 230], [994, 60], 40);
@@ -127,7 +128,7 @@ function background(cv: Canvas): void {
   }
 
   // windowsill
-  cv.fill([0, 585, W, H], sdRoundBox(512, 805, 530, 215, 0), (px, py) => {
+  cv.fill([0, 585, W, H], sdRoundBox(512, 810, 530, 225, 0), (px, py) => {
     const grain = fbm(px * 0.006, py * 0.09, 4, 21);
     return scale(mixRGB(WOOD, [104, 64, 40], smoothstep(600, 1024, py)), 0.8 + 0.4 * grain);
   });
@@ -167,8 +168,9 @@ function mitten(cv: Canvas): void {
   cv.fill([90, 640, 980, 1024], sdEllipse(520, 900, 420, 150), [40, 22, 16], 0.45, 40);
   // body with heart band
   cv.fill([110, 650, 990, 1024], BODY, (x, y) => {
-    const col = Math.floor(x / STITCH_W), row = Math.floor(y / STITCH_H) - 44;
-    const base = heartStitch(col, row) ? KNIT_CREAM : MITTEN_RED;
+    // a centred trio of hearts: stitch columns 11..37 (three 9-stitch repeats around x = 536)
+    const col = Math.floor(x / STITCH_W) - 11, row = Math.floor(y / STITCH_H) - 44;
+    const base = col >= 0 && col < 27 && heartStitch(col, row) ? KNIT_CREAM : MITTEN_RED;
     const k = knit(x, y);
     // rounded body: lit from the upper left, falling off toward the edges and the sill
     const nx = (x - 536) / 380, ny = (y - 800) / 260, nz = Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
@@ -207,16 +209,22 @@ function ears(cv: Canvas): void {
     cv.fill(localBox(s * -160, -170, 190), local(outer), (x, y) => {
       const [lx, ly] = toLocal(x, y);
       const c = mixRGB([168, 86, 36], GINGER, smoothstep(-320, -80, ly));
-      const side = 0.78 + 0.3 * smoothstep(-230, -120, s * -lx) * (s < 0 ? 1 : 0.8);
+      // lamp side: brighter toward the left on both ears (lx spans about -228..228 across the pair)
+      const side = 0.75 + 0.35 * smoothstep(230, -230, lx);
       return scale(c, side * (0.85 + 0.25 * fbm(lx * 0.08, ly * 0.02, 2, 9)));
     }, 1, 1.5);
-    // fur along the ear's outer edges
+    // fur along the ear's two free edges, seeded on the rounded rim (the triangle is dilated by 26)
     const er = rng(s > 0 ? 41 : 43);
+    const tip: P = [s * -210, -306], centroid: P = [s * -169, -175];
     for (let i = 0; i < 70; i++) {
       const t = er(), edge = er() < 0.5;
-      const a: P = edge ? [s * -228, -40] : [s * -70, -178], b: P = [s * -210, -306];
-      const bx = mix(a[0], b[0], t), by = mix(a[1], b[1], t);
-      const ox = edge ? s * -1 : s * 0.8, oy = edge ? -0.1 : -0.5;
+      const a: P = edge ? [s * -228, -40] : [s * -70, -178];
+      let ox = -(tip[1] - a[1]), oy = tip[0] - a[0];
+      const ol = Math.hypot(ox, oy);
+      ox /= ol; oy /= ol;
+      const ex = mix(a[0], tip[0], t), ey = mix(a[1], tip[1], t);
+      if ((ex - centroid[0]) * ox + (ey - centroid[1]) * oy < 0) { ox = -ox; oy = -oy; } // point outward
+      const bx = ex + ox * 26, by = ey + oy * 26;
       const len = 3 + er() * 5;
       const pts = worldPts([[bx - ox * 3, by - oy * 3], [bx + ox * len, by + oy * len]]);
       cv.fill(boundsOf(pts, 3), sdPolyline(pts, 0.7), mixRGB([168, 86, 36], [210, 128, 62], 1 - t), 0.5, 1);
