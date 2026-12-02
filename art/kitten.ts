@@ -157,7 +157,8 @@ function heartStitch(col: number, row: number): boolean {
   return r >= 0 && r < 6 && c >= 0 && c < 7 && HEART[r][c] === "1";
 }
 
-const BODY: SDF = (x, y) => smin(sdEllipse(512, 872, 392, 196)(x, y), sdEllipse(884, 772, 96, 62, -0.65)(x, y), 40);
+// Pass 2: a narrower body so the yarn ball has room on the sill.
+const BODY: SDF = (x, y) => smin(sdEllipse(536, 872, 350, 196)(x, y), sdEllipse(862, 772, 92, 60, -0.65)(x, y), 40);
 const CUFF = sdRoundBox(512, 668, 286, 62, 40);
 const OPENING = sdEllipse(512, 624, 250, 46);
 
@@ -169,8 +170,10 @@ function mitten(cv: Canvas): void {
     const col = Math.floor(x / STITCH_W), row = Math.floor(y / STITCH_H) - 44;
     const base = heartStitch(col, row) ? KNIT_CREAM : MITTEN_RED;
     const k = knit(x, y);
-    const shade = 0.55 + 0.5 * (1 - smoothstep(760, 1060, y)) * (1 - 0.4 * smoothstep(250, 420, Math.abs(x - 512)));
-    return scale(base, (0.62 + 0.45 * k) * shade + 0.12);
+    // rounded body: lit from the upper left, falling off toward the edges and the sill
+    const nx = (x - 536) / 380, ny = (y - 800) / 260, nz = Math.sqrt(Math.max(0.05, 1 - nx * nx - ny * ny));
+    const shade = 0.45 + 0.75 * Math.max(0, -0.35 * nx - 0.45 * ny + 0.82 * nz);
+    return scale(base, (0.62 + 0.45 * k) * shade + 0.08);
   });
   stats.knitStitches = Math.round((780 * 300) / (STITCH_W * STITCH_H));
   // cuff, ribbed
@@ -199,8 +202,26 @@ function cuffFront(cv: Canvas): void {
 // ---------- the kitten ----------
 function ears(cv: Canvas): void {
   for (const s of [-1, 1]) {
-    const outer = sdTriangle([s * -228, -40], [s * -70, -178], [s * -214, -318], 20);
-    cv.fill(localBox(s * -160, -170, 190), local(outer), (x, y) => { const [lx, ly] = toLocal(x, y); return shadeHead(lx, ly, furColor(lx, ly)); });
+    // Pass 2: ears shaded tip-to-base in their own right (they read as paper with the head's light).
+    const outer = sdTriangle([s * -228, -40], [s * -70, -178], [s * -210, -306], 26);
+    cv.fill(localBox(s * -160, -170, 190), local(outer), (x, y) => {
+      const [lx, ly] = toLocal(x, y);
+      const c = mixRGB([168, 86, 36], GINGER, smoothstep(-320, -80, ly));
+      const side = 0.78 + 0.3 * smoothstep(-230, -120, s * -lx) * (s < 0 ? 1 : 0.8);
+      return scale(c, side * (0.85 + 0.25 * fbm(lx * 0.08, ly * 0.02, 2, 9)));
+    }, 1, 1.5);
+    // fur along the ear's outer edges
+    const er = rng(s > 0 ? 41 : 43);
+    for (let i = 0; i < 70; i++) {
+      const t = er(), edge = er() < 0.5;
+      const a: P = edge ? [s * -228, -40] : [s * -70, -178], b: P = [s * -210, -306];
+      const bx = mix(a[0], b[0], t), by = mix(a[1], b[1], t);
+      const ox = edge ? s * -1 : s * 0.8, oy = edge ? -0.1 : -0.5;
+      const len = 3 + er() * 5;
+      const pts = worldPts([[bx - ox * 3, by - oy * 3], [bx + ox * len, by + oy * len]]);
+      cv.fill(boundsOf(pts, 3), sdPolyline(pts, 0.7), mixRGB([168, 86, 36], [210, 128, 62], 1 - t), 0.5, 1);
+      stats.furStrands++;
+    }
     const inner = sdTriangle([s * -196, -80], [s * -104, -176], [s * -204, -282], 14);
     cv.fill(localBox(s * -160, -180, 150), local(inner), (x, y) => {
       const [, ly] = toLocal(x, y);
@@ -251,17 +272,18 @@ function headAndFur(cv: Canvas): void {
     stats.furStrands++;
   }
 
-  // fluffy silhouette: strands growing out of the head outline
-  for (let i = 0; i < 1100; i++) {
-    const a = (i / 1100) * Math.PI * 2 + r() * 0.01;
+  // fluffy silhouette: strands growing out of the head outline.
+  // Pass 2: shorter, curlier and denser, swept back toward the crown, so it reads soft, not spiky.
+  for (let i = 0; i < 1700; i++) {
+    const a = (i / 1700) * Math.PI * 2 + r() * 0.01;
     const dx = Math.cos(a), dy = Math.sin(a);
     if (dy > 0.55) continue; // hidden in the mitten
     let lo = 20, hi = 420;
     for (let k = 0; k < 22; k++) { const m = (lo + hi) / 2; if (headLocal(dx * m, 40 + dy * m) < 0) lo = m; else hi = m; }
     const bx = dx * lo, by = 40 + dy * lo;
-    const len = 8 + r() * 16, curl = (r() - 0.5) * 10;
-    const pts = worldPts(bezier([bx - dx * 8, by - dy * 8], [bx + dx * len * 0.5 - dy * curl, by + dy * len * 0.5 + dx * curl], [bx + dx * len, by + dy * len], 5));
-    cv.fill(boundsOf(pts, 3), sdPolyline(pts, 0.9), scale(shadeHead(bx * 0.97, by * 0.97, furColor(bx, by)), 1.05), 0.75, 1);
+    const len = 5 + r() * 10, curl = (r() - 0.5) * 14 + dx * 4;
+    const pts = worldPts(bezier([bx - dx * 10, by - dy * 10], [bx + dx * len * 0.5 - dy * curl, by + dy * len * 0.5 + dx * curl], [bx + dx * len - dy * curl, by + dy * len + dx * curl * 0.5], 6));
+    cv.fill(boundsOf(pts, 3), sdPolyline(pts, 0.85), scale(shadeHead(bx * 0.97, by * 0.97, furColor(bx, by)), 0.95 + r() * 0.2), 0.55, 1);
     stats.furStrands++;
   }
 }
@@ -348,8 +370,9 @@ function paws(cv: Canvas): void {
 
 // A ball of teal yarn on the sill, its loose end trailing up to the kitten's paw.
 function yarn(cv: Canvas): void {
-  const cx = 160, cy = 900, R = 96;
-  cv.fill([40, 960, 300, 1024], sdEllipse(cx + 10, 992, 110, 22), [30, 16, 12], 0.5, 18);
+  // Pass 2: in front of the mitten, lower left, so the ball and its strand are both visible.
+  const cx = 112, cy = 918, R = 84;
+  cv.fill([0, 960, 260, 1024], sdEllipse(cx + 14, 1000, 100, 20), [30, 16, 12], 0.5, 18);
   cv.fill([cx - R - 4, cy - R - 4, cx + R + 4, cy + R + 4], sdCircle(cx, cy, R), (x, y) => {
     const nx = (x - cx) / R, ny = (y - cy) / R, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
     return scale([70, 150, 160], 0.45 + 0.7 * Math.max(0, -0.5 * nx - 0.5 * ny + 0.7 * nz));
@@ -369,8 +392,13 @@ function yarn(cv: Canvas): void {
     }, 0.55, 1.2);
     stats.yarnWraps++;
   }
-  const strand = bezier([cx + 40, cy - 86], [300, 760], [440, 690], 30);
-  cv.fill(boundsOf(strand, 5), sdPolyline(strand, 2.4), [80, 164, 174], 1, 1.3);
+}
+
+// The yarn's loose end, laid over the cuff and tucked under the kitten's left paw.
+function yarnStrand(cv: Canvas): void {
+  const strand = bezier([142, 842], [236, 690], [418, 668], 30);
+  cv.fill(boundsOf(strand, 8), sdPolyline(strand, 2.6), [40, 20, 16], 0.35, 4);
+  cv.fill(boundsOf(strand, 5), sdPolyline(strand, 2.4), [84, 170, 180], 1, 1.3);
 }
 
 // Lamp warmth, then a vignette that keeps the eye on the face.
@@ -386,14 +414,15 @@ function grade(cv: Canvas): void {
 export function paint(): Canvas {
   const cv = new Canvas(W, H);
   background(cv);
-  yarn(cv);
   mitten(cv);
+  yarn(cv);
   ears(cv);
   headAndFur(cv);
   eyes(cv);
   face(cv);
   sinkShadow(cv);
   cuffFront(cv);
+  yarnStrand(cv);
   paws(cv);
   grade(cv);
   return cv;
